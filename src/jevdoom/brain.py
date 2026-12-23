@@ -7,8 +7,12 @@ picks a GOAL that holds for the next steps (GOAL_QUESTION) and, every step, the
 ACTION that serves it (ACTION_QUESTION). Takes the state dict built by session.py or
 main.py and returns typed answers with confidence and probabilities."""
 
+import os
+
 from dotenv import load_dotenv
 from typesafe_sdk import Choice, ChoiceAnswer, TypeSafeClient
+
+from jevdoom.pilot import CLOSE_RANGE
 
 load_dotenv()
 
@@ -75,6 +79,50 @@ TACTIC_QUESTION = Choice(
 )
 
 
+# Tactic question for small local models (OpenJev 1.7B), turned on with TACTIC_PROMPT=short.
+# With the long question and the raw state they answered "follow_route" even with enemies in
+# view. Here the state is first put into plain sentences (describe_facts) and each option is
+# one condition on them. The order of the options matters to such a model. The strafes are
+# left out: they are rarely the best pick.
+SHORT_TACTIC_QUESTION = Choice(
+    instructions="A Doom player must choose a tactic. Pick the option that fits the facts.",
+    criteria={
+        "follow_route": "No enemy in view, or only far away, and no item.",
+        "grab_item": "No enemy in view and there is an item to pick up.",
+        "search": "No enemy in view but the player is being shot.",
+        "retreat": "A biting monster is close.",
+        "take_cover": "2 or more enemies shoot and cover is nearby.",
+        "attack": "A close enemy is in view.",
+    },
+)
+
+if os.environ.get("TACTIC_PROMPT") == "short":
+    TACTIC_QUESTION = SHORT_TACTIC_QUESTION
+
+
+def describe_facts(state: dict) -> str:
+    """The tactic state as short sentences, so a small model does not have to work out
+    from lists and numbers whether an enemy is in view or close."""
+    enemies, shooters = state["enemies"], state["shooters_in_view"]
+    if not enemies:
+        facts = ["There is no enemy in view."]
+    elif min(e["distance"] for e in enemies) < CLOSE_RANGE:
+        facts = ["A close enemy is in view."]
+    else:
+        facts = ["An enemy is in view, far away."]
+    if state["melee_threat_close"]:
+        facts.append("A biting monster is very close.")
+    if shooters >= 2:
+        cover = " and cover is nearby." if state["cover_nearby"] else "; there is no cover."
+        facts.append(f"{shooters} enemies are shooting{cover}")
+    if state["under_attack"]:
+        facts.append("The player is being shot.")
+    if state["low_health"]:
+        facts.append("Health is low.")
+    facts.append("There is an item to pick up." if state["wanted_item"] else "There is no item to pick up.")
+    return " ".join(facts)
+
+
 SURVIVAL_QUESTION = Choice(
     instructions=(
         "You are stuck in the middle of a Doom arena and CANNOT move: only turn and "
@@ -100,4 +148,5 @@ def choose_goal(client: TypeSafeClient, state: dict) -> ChoiceAnswer:
 
 
 def choose_action(client: TypeSafeClient, state: dict, question: Choice) -> ChoiceAnswer:
-    return client.system_one(state=state, questions={"action": question}).answers["action"]
+    asked_about = describe_facts(state) if question is SHORT_TACTIC_QUESTION else state
+    return client.system_one(state=asked_about, questions={"action": question}).answers["action"]

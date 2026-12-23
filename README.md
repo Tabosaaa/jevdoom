@@ -28,6 +28,40 @@ cp .env.example .env              # paste your TYPESAFE_API_KEY into .env
 PYTHONPATH=src python -m jevdoom.server     # opens http://127.0.0.1:8765
 ```
 
+## Playing with a small local model
+
+A small local model (measured with OpenJev 1.7B) can stand in for the hosted Jev, with no
+internet and no real key. Given the long tactic question and the raw state it kept choosing
+`follow_route` even with enemies in view, so there is an opt-in short mode,
+`TACTIC_PROMPT=short`:
+
+- a shorter question, where each option is one condition (the strafes are left out);
+- the state sent as plain sentences, such as "A close enemy is in view. The player is being shot."
+
+Serve the model with any server that speaks the TypeSafe API, for example `wev.serve` from
+the `wev-ai` package (it also needs PyTorch, `fastapi` and `uvicorn`), then point the game at it:
+
+```bash
+python -m wev.serve --model /path/to/openjev-1.7b --port 8009
+
+# in another terminal
+TYPESAFE_BASE_URL=http://127.0.0.1:8009 TYPESAFE_API_KEY=local TACTIC_PROMPT=short \
+  PYTHONPATH=src python -m jevdoom.server
+```
+
+Pick **Jev** in the page. Measured on MAP01, difficulty 3, real time:
+
+| player | level finished | mean kills |
+| --- | --- | --- |
+| Autopilot | 10 / 10 | 9.6 |
+| local model, short mode | 12 / 15 | 7.7 |
+| local model, short question + raw state | 7 / 15 | 4.7 |
+| local model, original long question (earlier batches) | 4 / 15 | about 4 |
+
+The hand-written reflex still decides whenever the model's confidence is below 0.5, which was
+most combat decisions, and the autopilot is still better. Results vary a lot between batches,
+and no other maps were tried.
+
 ## The interface: game, Jev and controls on a single page
 
 - **Who plays** — *Jev* (the model picks each tactic), *Autopilot* (the hand-written
